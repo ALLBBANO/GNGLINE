@@ -11,7 +11,7 @@ import os
 import re
 import urllib.request
 
-MODEL = "claude-sonnet-4-5"
+MODEL = "claude-sonnet-5-5"
 ESCALATION_WORDS = ["본사", "소비자원", "환불", "신고", "부상", "고소", "언론", "블랙컨슈머"]
 
 
