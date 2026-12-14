@@ -4,5 +4,6 @@
   "framework": null,
   "rewrites": [
     { "source": "/", "destination": "/index.html" }
-  ]
+  ],
+  "crons": [{ "path": "/api/keepalive", "schedule": "17 1 * * *" }]
 }
