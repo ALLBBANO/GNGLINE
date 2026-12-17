@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler
 import json
 import os
 import re
+import time
 
 import requests
 
@@ -23,10 +24,12 @@ SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
 
 
 def save_to_supabase(voc, result, info):
-    """등록 결과를 Supabase voc_records 테이블에 저장 (예측 분석용). 실패해도 무시."""
+    """등록 결과를 Supabase voc_records 테이블에 저장 (예측 분석용).
+    지파넷 등록 자체는 이미 끝났으므로 여기서 막지는 않되,
+    저장이 삐끗해도 조용히 유실되지 않도록 재시도하고 성공/실패를 bool로 돌려준다."""
     if not SUPABASE_URL or not SUPABASE_KEY:
         print(f"[GSV] Supabase env missing: URL={bool(SUPABASE_URL)} KEY={bool(SUPABASE_KEY)}", flush=True)
-        return
+        return False
     record = {
         "site": voc.get("site", ""),
         "time_slot": voc.get("time_slot"),
@@ -49,24 +52,34 @@ def save_to_supabase(voc, result, info):
         "gipanet_ok": (result or {}).get("ok", False),
         "gipanet_title": (result or {}).get("title"),
     }
-    try:
-        resp = requests.post(
-            f"{SUPABASE_URL}/rest/v1/voc_records",
-            json=record,
-            headers={
-                "apikey": SUPABASE_KEY,
-                "Authorization": f"Bearer {SUPABASE_KEY}",
-                "Content-Type": "application/json",
-                "Prefer": "return=minimal",
-            },
-            timeout=10,
-        )
-        if resp.status_code >= 300:
-            print(f"[GSV] Supabase insert failed: {resp.status_code} {resp.text[:500]}", flush=True)
-        else:
-            print(f"[GSV] Supabase insert ok: {resp.status_code}", flush=True)
-    except Exception as e:
-        print(f"[GSV] Supabase insert error: {e}", flush=True)
+    headers = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "Content-Type": "application/json",
+        "Prefer": "return=minimal",
+    }
+    last_err = ""
+    tries = 2  # 함수 실행시간 예산 안에서 안전하게 (지파넷 전송 뒤 남은 시간 고려)
+    for attempt in range(1, tries + 1):
+        try:
+            resp = requests.post(
+                f"{SUPABASE_URL}/rest/v1/voc_records",
+                json=record,
+                headers=headers,
+                timeout=20,  # 콜드스타트/지연 대비 (기존 10초는 너무 짧아 유실됨)
+            )
+            if resp.status_code < 300:
+                print(f"[GSV] Supabase insert ok (try {attempt}): {resp.status_code}", flush=True)
+                return True
+            last_err = f"{resp.status_code} {resp.text[:300]}"
+            print(f"[GSV] Supabase insert failed (try {attempt}): {last_err}", flush=True)
+        except Exception as e:
+            last_err = str(e)
+            print(f"[GSV] Supabase insert error (try {attempt}): {e}", flush=True)
+        if attempt < tries:
+            time.sleep(2)  # 2초 뒤 재시도
+    print(f"[GSV] Supabase insert GAVE UP after {tries} tries: {last_err}", flush=True)
+    return False
 
 
 def parse_hidden(html, name, default=""):
@@ -178,7 +191,9 @@ def do_post_voc(user_id, user_pw, voc):
         user_pw = None  # 명시적 폐기
         s.close()
 
-    save_to_supabase(voc, result, info)
+    db_saved = save_to_supabase(voc, result, info)
+    if isinstance(result, dict):
+        result["db_saved"] = db_saved  # DB 저장 성공 여부(지파넷 성공과 별개). 조용한 유실 추적용
     return result
 
 
